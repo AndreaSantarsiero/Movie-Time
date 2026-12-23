@@ -1,4 +1,5 @@
 import { runNatSelfTest, formatNatPopupSummary } from "../utils/natTest";
+import { encodeSdp, decodeSdp } from "../utils/sdpCodec";
 
 
 console.log("[Popup] Loaded");
@@ -233,7 +234,7 @@ createBtn.onclick = () => {
   createBtn.disabled = true;
   statusEl.innerText = "⏳ Generating offer…";
 
-  chrome.runtime.sendMessage({ type: "CREATE_SESSION" }, (res) => {
+  chrome.runtime.sendMessage({ type: "CREATE_SESSION" }, async (res) => {
     createBtn.disabled = false;
 
     if (chrome.runtime.lastError) {
@@ -242,11 +243,15 @@ createBtn.onclick = () => {
     }
     console.log("[Popup] CREATE_SESSION resp:", res);
     if (res?.offer) {
-      // Mostra all'utente una versione offuscata (base64 URL-safe)
-      const encoded = encodeOfferForShare(res.offer);
-      offerEl.value = encoded;
-      chrome.storage.local.set({ mt_offer: encoded });
-      statusEl.innerText = "✅ Offer created. Copy and share it.";
+      try {
+        const encoded = await encodeSdp(res.offer);
+        offerEl.value = encoded;
+        chrome.storage.local.set({ mt_offer: encoded });
+        statusEl.innerText = "✅ Offer created. Copy and share it.";
+      } catch (err) {
+        console.error("[Popup] Failed to encode offer:", err);
+        handleSignalingError("create-offer", { error: String(err) });
+      }
     } else {
       handleSignalingError("create-offer", res);
     }
@@ -254,21 +259,19 @@ createBtn.onclick = () => {
 };
 
 
-connectBtn.onclick = () => {
+connectBtn.onclick = async () => {
   const raw = answerEl.value.trim();
   if (!raw) {
     showModal("Warning", "Paste the answer first!");
     return;
   }
 
-  // Prova a decodificare l'answer (formato offuscato).
-  // Se fallisce, usa la stringa così com'è (compatibilità con JSON puro).
   let answerPayload: string = raw;
   try {
-    const obj = decodeOfferFromShare(raw);
+    const obj = await decodeSdp(raw);
     answerPayload = JSON.stringify(obj);
-  } catch {
-    // non è nel formato codificato, probabilmente JSON puro
+  } catch (err) {
+    console.warn("[Popup] Failed to decode answer, sending raw value:", err);
   }
 
   console.log("[Popup] APPLY_ANSWER sent");
@@ -292,28 +295,26 @@ connectBtn.onclick = () => {
 };
 
 
-genAnswerBtn.onclick = () => {
+genAnswerBtn.onclick = async () => {
   const raw = incomingOfferEl.value.trim();
   if (!raw) {
     showModal("Warning", "Paste the offer first!");
     return;
   }
 
-  // Prova a decodificare l'answer (formato offuscato).
-  // Se fallisce, usa la stringa così com'è (compatibilità con JSON puro).
   let offerPayload: string = raw;
   try {
-    const obj = decodeOfferFromShare(raw);
+    const obj = await decodeSdp(raw);
     offerPayload = JSON.stringify(obj);
-  } catch {
-    // non è nel formato codificato, probabilmente JSON puro
+  } catch (err) {
+    console.warn("[Popup] Failed to decode offer, sending raw value:", err);
   }
 
   console.log("[Popup] CONNECT_SESSION sent");
   genAnswerBtn.disabled = true;
   statusEl.innerText = "⏳ Generating answer…";
 
-  chrome.runtime.sendMessage({ type: "CONNECT_SESSION", offer: offerPayload }, (res) => {
+  chrome.runtime.sendMessage({ type: "CONNECT_SESSION", offer: offerPayload }, async (res) => {
     genAnswerBtn.disabled = false;
 
     if (chrome.runtime.lastError) {
@@ -322,40 +323,20 @@ genAnswerBtn.onclick = () => {
     }
     console.log("[Popup] CONNECT_SESSION resp:", res);
     if (res?.answer) {
-      // Mostra all'utente una versione offuscata dell'answer
-      const encoded = encodeOfferForShare(res.answer);
-      answerForPeerEl.value = encoded;
-      chrome.storage.local.set({ mt_answerForPeer: encoded });
-      statusEl.innerText = "✅ Answer generated. Send it back.";
+      try {
+        const encoded = await encodeSdp(res.answer);
+        answerForPeerEl.value = encoded;
+        chrome.storage.local.set({ mt_answerForPeer: encoded });
+        statusEl.innerText = "✅ Answer generated. Send it back.";
+      } catch (err) {
+        console.error("[Popup] Failed to encode answer:", err);
+        handleSignalingError("generate-answer", { error: String(err) });
+      }
     } else {
       handleSignalingError("generate-answer", res);
     }
   });
 };
-
-
-
-// ---- Utility encoding/decoding ----
-function encodeOfferForShare(obj: any): string {
-  const json = JSON.stringify(obj);
-  const bytes = new TextEncoder().encode(json);
-  // Base64
-  let b64 = btoa(String.fromCharCode(...bytes));
-  // URL-safe (comodo per WhatsApp/Telegram)
-  b64 = b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-  return b64;
-}
-
-
-function decodeOfferFromShare(b64url: string): any {
-  let b64 = b64url.replace(/-/g, "+").replace(/_/g, "/");
-  // reintegra padding
-  while (b64.length % 4) b64 += "=";
-  const bin = atob(b64);
-  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  const json = new TextDecoder().decode(bytes);
-  return JSON.parse(json);
-}
 
 
 

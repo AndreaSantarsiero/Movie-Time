@@ -4,6 +4,7 @@ import { ProviderManager } from "./ProviderManager";
 
 console.log("[Bridge] initializing...");
 const providerManager = new ProviderManager();
+providerManager.getProvider().start();
 
 
 

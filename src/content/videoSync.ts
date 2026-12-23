@@ -168,9 +168,13 @@ function emitUi(partial: Partial<UiState> = {}) {
 
 
 // ---- API esterna ----
-export function onSyncUiUpdate(handler: (state: UiState) => void) {
+export function onSyncUiUpdate(handler: (state: UiState) => void): () => void {
   uiListeners.push(handler);
   emitUi();
+  return () => {
+    const idx = uiListeners.indexOf(handler);
+    if (idx !== -1) uiListeners.splice(idx, 1);
+  };
 }
 
 

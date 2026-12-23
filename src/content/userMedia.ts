@@ -174,10 +174,47 @@ export async function startRealMedia(
   let audioOk = false;
 
   try {
-    const real = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-    __realStream = real;
-    __realVideoTrack = real.getVideoTracks()[0] || null;
-    __realAudioTrack = real.getAudioTracks()[0] || null;
+    let videoTrack: MediaStreamTrack | null = null;
+    let audioTrack: MediaStreamTrack | null = null;
+
+    try {
+      const real = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      __realStream = real;
+      videoTrack = real.getVideoTracks()[0] || null;
+      audioTrack = real.getAudioTracks()[0] || null;
+    } catch (combinedErr) {
+      console.warn("[UserMedia] Combined getUserMedia failed, trying audio/video separately:", combinedErr);
+
+      const combinedFallback = new MediaStream();
+
+      try {
+        const audioStream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
+        audioTrack = audioStream.getAudioTracks()[0] || null;
+        if (audioTrack) combinedFallback.addTrack(audioTrack);
+      } catch (audioErr) {
+        console.warn("[UserMedia] Audio-only getUserMedia failed:", audioErr);
+      }
+
+      try {
+        const videoStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        videoTrack = videoStream.getVideoTracks()[0] || null;
+        if (videoTrack) combinedFallback.addTrack(videoTrack);
+      } catch (videoErr) {
+        console.warn("[UserMedia] Video-only getUserMedia failed:", videoErr);
+      }
+
+      if (combinedFallback.getTracks().length > 0) {
+        __realStream = combinedFallback;
+      }
+    }
+
+    __realVideoTrack = videoTrack;
+    __realAudioTrack = audioTrack;
+
+    if (!__realVideoTrack && !__realAudioTrack) {
+      __startRealMediaCalled = false;
+      return { videoOk: false, audioOk: false };
+    }
 
     const { video, audio } = ensureSenders();
 
@@ -210,7 +247,7 @@ export async function startRealMedia(
     return { videoOk, audioOk };
   } catch (err) {
     console.error("[UserMedia] Failed to acquire real media, staying on fake tracks:", err);
-    // Lasciamo fake come sono, non modifichiamo la preview
+    __startRealMediaCalled = false;
     return { videoOk: false, audioOk: false };
   }
 }
@@ -320,28 +357,13 @@ export async function disableCamera(localVideoEl: HTMLVideoElement): Promise<voi
  * - Se non c'è una realAudioTrack, ritorna false (per permettere all'overlay di mostrare un errore).
  * - Se c'è, abilita tutte le tracce audio nel preview e ritorna true.
  */
-export function enableAudio(localVideoEl: HTMLVideoElement): boolean {
+export function enableAudio(_localVideoEl: HTMLVideoElement): boolean {
   if (!__realAudioTrack) {
     console.warn("[UserMedia] enableAudio: no real audio track available");
     return false;
   }
 
-  const stream = localVideoEl.srcObject as MediaStream | null;
-  if (!stream) {
-    console.warn("[UserMedia] enableAudio: no local preview stream");
-    return false;
-  }
-
-  const audioTracks = stream.getAudioTracks();
-  if (audioTracks.length === 0) {
-    console.warn("[UserMedia] enableAudio: preview has no audio tracks");
-    return false;
-  }
-
-  audioTracks.forEach((t) => {
-    t.enabled = true;
-  });
-
+  __realAudioTrack.enabled = true;
   console.log("[UserMedia] Audio enabled");
   return true;
 }
@@ -349,20 +371,12 @@ export function enableAudio(localVideoEl: HTMLVideoElement): boolean {
 
 
 /**
- * Disattiva l'audio locale (real o fake).
- * Non dà errori; se non ci sono tracce, non fa nulla.
+ * Disattiva l'audio locale agendo direttamente sulla traccia audio reale.
  */
-export function disableAudio(localVideoEl: HTMLVideoElement): void {
-  const stream = localVideoEl.srcObject as MediaStream | null;
-  if (!stream) return;
+export function disableAudio(_localVideoEl: HTMLVideoElement): void {
+  if (!__realAudioTrack) return;
 
-  const audioTracks = stream.getAudioTracks();
-  if (audioTracks.length === 0) return;
-
-  audioTracks.forEach((t) => {
-    t.enabled = false;
-  });
-
+  __realAudioTrack.enabled = false;
   console.log("[UserMedia] Audio disabled");
 }
 

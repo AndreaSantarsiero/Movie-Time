@@ -10,6 +10,13 @@ export abstract class AbstractVideoProvider {
 
 
     /**
+     * Optional hook for page-bridge side effects (e.g. DOM observers).
+     * Called only by overlayBridge so observers are never duplicated.
+     */
+    start(): void { }
+
+
+    /**
      * Uniquely identifies the provider type
      */
     abstract get name(): string;

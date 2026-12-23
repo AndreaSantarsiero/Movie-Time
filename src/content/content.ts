@@ -1,4 +1,4 @@
-import { RTCLink, getSingletonRTC, waitForLocalStream, onRTCConnected, onCallClosed } from "./webrtc";
+import { RTCLink, getSingletonRTC, waitForLocalStream, onRTCConnected, onCallClosed, resetRTC } from "./webrtc";
 import { setupVideoSync } from "./videoSync";
 import { createOverlay, startOverlayVideoChat } from "./overlay";
 import { ProviderManager } from "./bridge/ProviderManager";
@@ -219,16 +219,8 @@ onCallClosed(() => {
     } catch { }
   }
 
-  // chiudi PeerConnection e ferma i media
-  try {
-    const rtc = getSingletonRTC();
-    if (rtc && rtc.pc) {
-      rtc.pc.getSenders().forEach((s) => {
-        try { s.track?.stop(); } catch { }
-      });
-      rtc.pc.close();
-    }
-  } catch { }
+  // chiudi PeerConnection e resetta lo stato RTC
+  resetRTC();
 
   // reset integrale dello stato dell'estensione, come su reload tab
   try {

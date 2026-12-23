@@ -24,13 +24,23 @@ let __rtcHasConnected = false;
 
 
 // --- API per il canale di sync ---
-export function onSyncMessage(fn: SyncHandler) {
-  if (typeof fn === "function") __syncHandlers.push(fn);
+export function onSyncMessage(fn: SyncHandler): () => void {
+  if (typeof fn !== "function") return () => {};
+  __syncHandlers.push(fn);
+  return () => {
+    const idx = __syncHandlers.indexOf(fn);
+    if (idx !== -1) __syncHandlers.splice(idx, 1);
+  };
 }
 
 
-export function onCallClosed(fn: CallClosedHandler) {
-  if (typeof fn === "function") __callClosedHandlers.push(fn);
+export function onCallClosed(fn: CallClosedHandler): () => void {
+  if (typeof fn !== "function") return () => {};
+  __callClosedHandlers.push(fn);
+  return () => {
+    const idx = __callClosedHandlers.indexOf(fn);
+    if (idx !== -1) __callClosedHandlers.splice(idx, 1);
+  };
 }
 
 
@@ -110,15 +120,68 @@ export function waitForLocalStream(timeoutMs = 10000): Promise<boolean> {
 
 
 /** Registra callback per lo stream remoto */
-export function onRemoteStream(cb: (s: MediaStream) => void) {
+export function onRemoteStream(cb: (s: MediaStream) => void): () => void {
   _remoteStreamCb = cb;
   if (_lastRemoteStream) cb(_lastRemoteStream);
+  return () => {
+    if (_remoteStreamCb === cb) {
+      _remoteStreamCb = null;
+    }
+  };
 }
 
 
 /** Accesso al singleton RTCLink (se già creato) */
 export function getSingletonRTC() {
   return __rtcSingleton;
+}
+
+
+/**
+ * Chiude e azzera completamente lo stato della connessione WebRTC corrente,
+ * permettendo di avviare una nuova chiamata nello stesso tab senza reload.
+ */
+export function resetRTC() {
+  const rtc = __rtcSingleton;
+  if (rtc) {
+    try {
+      if (rtc.dc) {
+        rtc.dc.onopen = null;
+        rtc.dc.onclose = null;
+        rtc.dc.onerror = null;
+        rtc.dc.onmessage = null;
+        if (rtc.dc.readyState === "open" || rtc.dc.readyState === "connecting") {
+          rtc.dc.close();
+        }
+        rtc.dc = null;
+      }
+    } catch { }
+
+    try {
+      if (rtc.pc) {
+        rtc.pc.ontrack = null;
+        rtc.pc.oniceconnectionstatechange = null;
+        rtc.pc.ondatachannel = null;
+        rtc.pc.getSenders().forEach((s) => {
+          try {
+            s.track?.stop();
+          } catch { }
+        });
+        if (rtc.pc.signalingState !== "closed") {
+          rtc.pc.close();
+        }
+      }
+    } catch { }
+  }
+
+  __rtcSingleton = null;
+  __rtcHasConnected = false;
+  _localStream = null;
+  _lastRemoteStream = null;
+  _remoteStreamCb = null;
+  _waiters.splice(0).forEach((cb) => cb(false));
+
+  console.log("[RTC] Connection state reset");
 }
 
 

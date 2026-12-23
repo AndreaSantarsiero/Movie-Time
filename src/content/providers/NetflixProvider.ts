@@ -34,6 +34,10 @@ export class NetflixProvider extends AbstractVideoProvider {
 
     constructor() {
         super();
+    }
+
+
+    override start(): void {
         this.initSkipObserver();
     }
 
@@ -208,6 +212,9 @@ export class NetflixProvider extends AbstractVideoProvider {
     private initSkipObserver() {
         if (this.skipObserver) return;
 
+        const target = document.body || document.documentElement;
+        if (!target) return;
+
         this.skipObserver = new MutationObserver((mutations) => {
             for (const m of mutations) {
                 if (m.addedNodes.length > 0) {
@@ -216,7 +223,7 @@ export class NetflixProvider extends AbstractVideoProvider {
             }
         });
 
-        this.skipObserver.observe(document.body, { childList: true, subtree: true });
+        this.skipObserver.observe(target, { childList: true, subtree: true });
     }
 
 
@@ -225,8 +232,7 @@ export class NetflixProvider extends AbstractVideoProvider {
             ".skip-credits > a",
             ".button-nfplayerSkipIntro",
             "[data-uia='player-skip-intro']",
-            "[data-uia='player-skip-recap']",
-            ".nf-flat-button.nf-flat-button-primary.nf-flat-button-uppercase"
+            "[data-uia='player-skip-recap']"
         ];
 
         for (const sel of selectors) {

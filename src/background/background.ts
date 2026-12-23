@@ -9,8 +9,40 @@ const POPUP_STATE_KEYS = [
   "mt_activeStep",
 ];
 
-// Tab video corrente associata alla sessione di Movie Time
-let currentSessionTabId: number | null = null;
+const SESSION_TAB_KEY = "mt_sessionTabId";
+
+// Fallback in-memory per ambienti senza chrome.storage.session (es. Firefox MV2)
+let currentSessionTabIdFallback: number | null = null;
+
+
+async function getSessionTabId(): Promise<number | null> {
+  if (chrome.storage?.session) {
+    try {
+      const data = await chrome.storage.session.get({ [SESSION_TAB_KEY]: null });
+      const val = data[SESSION_TAB_KEY];
+      return typeof val === "number" ? val : null;
+    } catch (err) {
+      console.warn("[BG] Failed to read session tab id from storage.session:", err);
+    }
+  }
+  return currentSessionTabIdFallback;
+}
+
+
+async function setSessionTabId(tabId: number | null): Promise<void> {
+  currentSessionTabIdFallback = tabId;
+  if (chrome.storage?.session) {
+    try {
+      if (tabId == null) {
+        await chrome.storage.session.remove(SESSION_TAB_KEY);
+      } else {
+        await chrome.storage.session.set({ [SESSION_TAB_KEY]: tabId });
+      }
+    } catch (err) {
+      console.warn("[BG] Failed to persist session tab id in storage.session:", err);
+    }
+  }
+}
 
 
 
@@ -44,7 +76,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // --- Reset completo stato estensione (chiusura chiamata remota o locale) ---
   if (msg?.type === "RESET_STATE") {
     console.log("[BG] RESET_STATE received → clearing session + popup state");
-    currentSessionTabId = null;
+    void setSessionTabId(null);
     chrome.storage.local.remove(POPUP_STATE_KEYS);
     sendResponse?.({ ok: true });
     return;
@@ -55,7 +87,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (["CREATE_SESSION", "CONNECT_SESSION", "APPLY_ANSWER"].includes(msg?.type)) {
     (async () => {
       try {
-        let tabId = currentSessionTabId;
+        let tabId = await getSessionTabId();
 
         // Se non abbiamo ancora una tab di sessione, scegliamo la tab attiva
         if (tabId == null) {
@@ -81,7 +113,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
 
           tabId = activeTab.id;
-          currentSessionTabId = activeTab.id;
+          await setSessionTabId(activeTab.id);
           console.log("[BG] Binding session to tab", activeTab.id, activeTab.url);
         }
 
@@ -130,14 +162,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 
 // --- Reset stato popup quando la pagina viene ricaricata ---
-chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, _tab) => {
   // status: "loading" viene emesso all'inizio di un reload / navigazione
   if (changeInfo.status === "loading") {
-
+    const sessionTabId = await getSessionTabId();
     // Controlliamo se la tab ricaricata è quella di sessione
-    if (tabId === currentSessionTabId) {
+    if (tabId === sessionTabId) {
       console.log("[BG] Session tab reloading, clearing session and popup state");
-      currentSessionTabId = null;
+      await setSessionTabId(null);
       chrome.storage.local.remove(POPUP_STATE_KEYS);
     }
   }
@@ -146,10 +178,11 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
 
 
 // --- Reset stato sessione quando la tab viene chiusa ---
-chrome.tabs.onRemoved.addListener((tabId) => {
-  if (tabId === currentSessionTabId) {
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const sessionTabId = await getSessionTabId();
+  if (tabId === sessionTabId) {
     console.log("[BG] Session tab closed, clearing session and popup state");
-    currentSessionTabId = null;
+    await setSessionTabId(null);
     chrome.storage.local.remove(POPUP_STATE_KEYS);
   }
 });

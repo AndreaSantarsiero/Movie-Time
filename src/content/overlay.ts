@@ -1,4 +1,4 @@
-import { onRemoteStream, getSingletonRTC, sendCloseCall, onCallClosed, onSyncMessage, sendSync } from "./webrtc";
+import { onRemoteStream, sendCloseCall, onCallClosed, onSyncMessage, sendSync, resetRTC } from "./webrtc";
 import { setSyncEnabled, onSyncUiUpdate } from "./videoSync";
 import { initEmojiReactions, showEmojiReaction } from "./emojiReactions";
 import {
@@ -244,21 +244,36 @@ export function createOverlay() {
     );
   }
 
-  // Drag semplice del contenitore
+  // Drag semplice del contenitore (con reset di `right` e clamp nella viewport)
   let isDragging = false, offsetX = 0, offsetY = 0;
 
   container.addEventListener("mousedown", (e) => {
     if ((e.target as HTMLElement).tagName === "BUTTON") return;
+    const rect = container.getBoundingClientRect();
+    container.style.right = "auto";
+    container.style.left = `${rect.left}px`;
+    container.style.top = `${rect.top}px`;
     isDragging = true;
-    offsetX = e.clientX - container.offsetLeft;
-    offsetY = e.clientY - container.offsetTop;
+    offsetX = e.clientX - rect.left;
+    offsetY = e.clientY - rect.top;
   });
-  window.addEventListener("mousemove", (e) => {
+
+  const onWindowMouseMove = (e: MouseEvent) => {
     if (!isDragging) return;
-    container.style.left = e.clientX - offsetX + "px";
-    container.style.top = e.clientY - offsetY + "px";
-  });
-  window.addEventListener("mouseup", () => (isDragging = false));
+    const maxLeft = Math.max(0, window.innerWidth - container.offsetWidth);
+    const maxTop = Math.max(0, window.innerHeight - container.offsetHeight);
+    const nextLeft = Math.min(maxLeft, Math.max(0, e.clientX - offsetX));
+    const nextTop = Math.min(maxTop, Math.max(0, e.clientY - offsetY));
+    container.style.left = `${nextLeft}px`;
+    container.style.top = `${nextTop}px`;
+  };
+
+  const onWindowMouseUp = () => {
+    isDragging = false;
+  };
+
+  window.addEventListener("mousemove", onWindowMouseMove);
+  window.addEventListener("mouseup", onWindowMouseUp);
 
   const btnSync = shadow.getElementById("sync") as HTMLButtonElement;
   const txtStatus = shadow.getElementById("sync-status") as HTMLSpanElement;
@@ -287,7 +302,7 @@ export function createOverlay() {
   }
 
   // Ricezione stream remoto
-  onRemoteStream((s) => {
+  const unsubRemoteStream = onRemoteStream((s) => {
     remote.srcObject = s;
     remote.muted = false;
 
@@ -316,7 +331,7 @@ export function createOverlay() {
 
 
   // Aggiorna badge stato sync in base alla UiState del protocollo
-  onSyncUiUpdate((state) => {
+  const unsubSyncUi = onSyncUiUpdate((state) => {
     syncOn = state.enabled;
 
     btnSync.classList.toggle("off", !state.enabled);
@@ -482,7 +497,7 @@ export function createOverlay() {
   }
 
   // Ricezione emoji dal peer
-  onSyncMessage((msg) => {
+  const unsubEmojiSync = onSyncMessage((msg) => {
     if (!msg || msg.__ch !== "sync") return;
     if (msg.type !== "EMOJI_REACTION") return;
     if (typeof msg.emoji !== "string") return;
@@ -494,24 +509,40 @@ export function createOverlay() {
   });
 
 
-  // Toggle close-call (locale)
-  btnClose.onclick = async () => {
+  let destroyed = false;
+  let unsubCallClosed: () => void = () => {};
+
+  const destroyOverlay = (sendRemoteClose: boolean) => {
+    if (destroyed) return;
+    destroyed = true;
+
+    if (hideTimer !== null) {
+      window.clearTimeout(hideTimer);
+      hideTimer = null;
+    }
+
+    window.removeEventListener("mousemove", onWindowMouseMove);
+    window.removeEventListener("mouseup", onWindowMouseUp);
+
+    unsubRemoteStream();
+    unsubSyncUi();
+    unsubEmojiSync();
+    unsubCallClosed();
+
     try {
-      // disabilita la sync
-      await setSyncEnabled(false);
+      setSyncEnabled(false);
     } catch {
       // ignore
     }
 
-    // Invio segnale di chiusura all'altro peer
-    try {
-      sendCloseCall();
-    } catch { }
+    if (sendRemoteClose) {
+      try {
+        sendCloseCall();
+      } catch { }
+    }
 
-    // Spegni tutte le tracce locali gestite da UserMedia
     cleanupUserMedia();
 
-    // Spegni anche eventuali tracce remote
     const remoteStream = remote.srcObject as MediaStream | null;
     if (remoteStream) {
       remoteStream.getTracks().forEach((t) => {
@@ -524,59 +555,24 @@ export function createOverlay() {
       remote.srcObject = null;
     }
 
-    // Chiudi la RTCPeerConnection se esiste
-    try {
-      const rtc = getSingletonRTC();
-      if (rtc && rtc.pc) {
-        rtc.pc.getSenders().forEach((s) => {
-          try {
-            s.track?.stop();
-          } catch {
-            // ignore
-          }
-        });
-        rtc.pc.close();
-      }
-    } catch (err) {
-      console.warn("[Overlay] Failed to close RTCPeerConnection:", err);
-    }
-
+    resetRTC();
     container.remove();
 
-    // Resetta lo stato dell’estensione localmente
     try {
       chrome.runtime.sendMessage({ type: "RESET_STATE" });
     } catch { }
   };
 
 
+  // Toggle close-call (locale)
+  btnClose.onclick = () => {
+    destroyOverlay(true);
+  };
+
+
   // Toggle close-call (remoto)
-  onCallClosed(() => {
-    try {
-      setSyncEnabled(false);
-    } catch { }
-
-    cleanupUserMedia();
-
-    const remoteStream = remote.srcObject as MediaStream | null;
-    if (remoteStream) {
-      remoteStream.getTracks().forEach((t) => {
-        try { t.stop(); } catch { }
-      });
-      remote.srcObject = null;
-    }
-
-    try {
-      const rtc = getSingletonRTC();
-      if (rtc && rtc.pc) {
-        rtc.pc.getSenders().forEach((s) => {
-          try { s.track?.stop(); } catch { }
-        });
-        rtc.pc.close();
-      }
-    } catch { }
-
-    container.remove();
+  unsubCallClosed = onCallClosed(() => {
+    destroyOverlay(false);
   });
 }
 
