@@ -219,7 +219,15 @@ export class RTCLink {
     __rtcSingleton = this;
 
     this.pc = new RTCPeerConnection({
-      iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],
+      iceServers: [
+        {
+          urls: [
+            "stun:stun.l.google.com:19302",
+            "stun:stun1.l.google.com:19302",
+            "stun:stun2.l.google.com:19302",
+          ],
+        },
+      ],
     });
 
     this.remoteStream = new MediaStream();
@@ -334,7 +342,7 @@ export class RTCLink {
     } as any);
     await this.pc.setLocalDescription(offer);
 
-    // Attendi ICE gathering completo per SDP più compatto (facoltativo)
+    // Attendi ICE gathering completo per SDP più compatto
     await new Promise<void>((res) => {
       if (this.pc.iceGatheringState === "complete") return res();
       const onState = () => {
@@ -345,7 +353,7 @@ export class RTCLink {
       };
       this.pc.addEventListener("icegatheringstatechange", onState as any);
       // timeout di sicurezza
-      setTimeout(() => res(), 1500);
+      setTimeout(() => res(), 3000);
     });
 
     return this.pc.localDescription as RTCSessionDescriptionInit;
@@ -369,7 +377,7 @@ export class RTCLink {
       const answer = await this.pc.createAnswer();
       await this.pc.setLocalDescription(answer);
 
-      // Attendi ICE gathering (facoltativo)
+      // Attendi ICE gathering
       await new Promise<void>((res) => {
         if (this.pc.iceGatheringState === "complete") return res();
         const onState = () => {
@@ -379,7 +387,7 @@ export class RTCLink {
           }
         };
         this.pc.addEventListener("icegatheringstatechange", onState as any);
-        setTimeout(() => res(), 1500);
+        setTimeout(() => res(), 3000);
       });
 
       return this.pc.localDescription as RTCSessionDescriptionInit;

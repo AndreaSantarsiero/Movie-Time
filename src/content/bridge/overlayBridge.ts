@@ -49,16 +49,8 @@ window.addEventListener("message", (ev) => {
 
 
 
-// Heartbeat player → content (tempo/pausa)
-// Usato da videoSync per:
-//   - stimare la posizione locale corrente
-//   - rilevare azioni manuali (play/pause/seek) dell’utente locale
-setInterval(() => {
+function emitTick() {
   const provider = providerManager.getProvider();
-
-  // Some providers might not be ready (e.g. video not loaded yet)
-  // We can still try to get info.
-
   const timeSec = provider.getTime();
   const durationSec = provider.getDuration();
   const paused = provider.isPaused();
@@ -74,6 +66,45 @@ setInterval(() => {
     },
     "*"
   );
+}
+
+
+// Eventi nativi HTML5 per inviare subito i cambi di stato senza attendere il tick periodico
+const VIDEO_EVENTS: Array<keyof HTMLMediaElementEventMap> = [
+  "play",
+  "pause",
+  "seeked",
+  "durationchange",
+];
+
+let boundVideoEl: HTMLVideoElement | null = null;
+const onNativeVideoEvent = () => emitTick();
+
+function ensureVideoListeners() {
+  const provider = providerManager.getProvider();
+  const video = provider.getVideoElement();
+  if (video === boundVideoEl) return;
+
+  if (boundVideoEl) {
+    VIDEO_EVENTS.forEach((ev) => boundVideoEl!.removeEventListener(ev, onNativeVideoEvent));
+  }
+
+  boundVideoEl = video;
+  if (boundVideoEl) {
+    VIDEO_EVENTS.forEach((ev) => boundVideoEl!.addEventListener(ev, onNativeVideoEvent));
+  }
+}
+
+ensureVideoListeners();
+
+
+// Heartbeat player → content (tempo/pausa)
+// Usato da videoSync per:
+//   - stimare la posizione locale corrente
+//   - rilevare azioni manuali (play/pause/seek) dell’utente locale
+setInterval(() => {
+  ensureVideoListeners();
+  emitTick();
 }, 500);
 
 

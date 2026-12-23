@@ -4,6 +4,8 @@ import { fileURLToPath } from "url";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
+const ENABLE_SOURCEMAP = process.env.DEBUG_BUILD === "1";
+
 
 
 // helper per evitare ripetizioni
@@ -12,9 +14,9 @@ function iifeSingleFile(entryAbsPath: string, outFileName: string) {
     build: {
       outDir: "dist/bundle",
       emptyOutDir: false,      // lasciamo intatti gli output delle build precedenti
-      sourcemap: true,
+      sourcemap: ENABLE_SOURCEMAP,
       rollupOptions: {
-        input: entryAbsPath,   // SINGLE input ⇒ ok usare inlineDynamicImports
+        input: entryAbsPath,
         output: {
           format: "iife",
           inlineDynamicImports: true,
@@ -34,7 +36,7 @@ export default ({ mode }: { mode: string }) => {
       build: {
         outDir: "dist/bundle",
         emptyOutDir: true,   // la primissima build pulisce
-        sourcemap: true,
+        sourcemap: ENABLE_SOURCEMAP,
         rollupOptions: {
           input: {
             popup: resolve(__dirname, "src/popup/popup.html"),
@@ -64,6 +66,6 @@ export default ({ mode }: { mode: string }) => {
   }
 
 
-  // fallback (non dovrebbe servire)
+  // fallback
   return {};
 };

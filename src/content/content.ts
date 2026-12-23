@@ -4,10 +4,12 @@ import { createOverlay, startOverlayVideoChat } from "./overlay";
 import { ProviderManager } from "./bridge/ProviderManager";
 
 let __relocationSetupDone = false;
-let __overlayHiddenInitially = false;
+let __bridgeInjected = false;
+let __videoSyncSetupDone = false;
+let __rtcConnectedHandlerDone = false;
 const providerManager = new ProviderManager();
 
-console.log("[Content] Loaded start");
+console.log("[Content] Loaded start (lazy mode)");
 
 
 
@@ -51,6 +53,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   (async () => {
     try {
+      // Lazy initialization: crea bridge, overlay, fake media e sync solo quando parte una sessione
+      ensureSessionInitialized();
+
       // CREATE_SESSION
       if (msg.type === "CREATE_SESSION") {
         const rtc = getSingletonRTC() ?? new RTCLink();
@@ -135,15 +140,21 @@ function showOverlayIfPresent() {
 
 
 /**
- * 3) Init sicuro del resto (bridge/overlay/videosync)
- *    — anche se qualcosa fallisse qui, la parte di signaling è già attiva.
+ * 3) Init lazy della sessione (bridge / overlay / fake media / videosync)
+ *    - eseguito solo quando parte una sessione di signaling, oppure per
+ *    ricreare l'overlay alla seconda chiamata nello stesso tab senza reload.
  */
-(function init() {
-  try {
-    console.log("[Content] Registering tab");
-    chrome.runtime.sendMessage({ type: "REGISTER_TAB" });
+function ensureSessionInitialized() {
+  if (!__bridgeInjected) {
+    __bridgeInjected = true;
+    try {
+      console.log("[Content] Registering tab");
+      chrome.runtime.sendMessage({ type: "REGISTER_TAB" });
+    } catch (e) {
+      console.error("[Content] Failed to register tab:", e);
+    }
 
-    // Inietta bridge per Netflix Player API (contesto pagina)
+    // Inietta bridge per Player API (contesto pagina)
     try {
       const s = document.createElement("script");
       s.src = chrome.runtime.getURL("overlayBridge.js");
@@ -152,56 +163,62 @@ function showOverlayIfPresent() {
       console.log("[Content] overlayBridge injected");
     } catch (e) {
       console.error("[Content] Failed to inject overlayBridge:", e);
+      __bridgeInjected = false;
     }
+  }
 
-    // Overlay UI (creato subito, ma tenuto nascosto finché non c'è una connessione RTC)
-    try {
+  // Overlay UI (creato o ricreato nascosto finché non c'è una connessione RTC)
+  try {
+    let overlayEl = document.getElementById("movie-time-overlay");
+    if (!overlayEl) {
+      __relocationSetupDone = false;
       createOverlay();
       setupOverlayRelocation();
-
-      const overlayEl = document.getElementById("movie-time-overlay");
-      if (overlayEl) {
-        overlayEl.style.display = "none";
-        __overlayHiddenInitially = true;
-        console.log("[Content] Overlay created but initially hidden");
-      } else {
-        console.warn("[Content] Overlay element not found right after createOverlay");
-      }
-    } catch (e) {
-      console.error("[Content] Overlay failed:", e);
+      overlayEl = document.getElementById("movie-time-overlay");
+    } else {
+      setupOverlayRelocation();
     }
 
-    // Video sync (bridge page<->content + protocollo)
+    if (overlayEl && !__rtcConnectedHandlerDone) {
+      overlayEl.style.display = "none";
+      console.log("[Content] Overlay created and initially hidden");
+    } else if (overlayEl && getSingletonRTC() == null) {
+      // Seconda chiamata nello stesso tab: teniamo l'overlay nascosto finché non si connette
+      overlayEl.style.display = "none";
+    } else if (!overlayEl) {
+      console.warn("[Content] Overlay element not found right after createOverlay");
+    }
+  } catch (e) {
+    console.error("[Content] Overlay failed:", e);
+  }
+
+  // Video sync (bridge page<->content + protocollo) - registrato una sola volta
+  if (!__videoSyncSetupDone) {
+    __videoSyncSetupDone = true;
     try {
       setupVideoSync();
       console.log("[Content] VideoSync set up");
     } catch (e) {
       console.error("[Content] VideoSync failed:", e);
+      __videoSyncSetupDone = false;
     }
+  }
 
-    // Quando la connessione RTC viene considerata "stabilita", mostriamo l'overlay
-    // e passiamo dai media finti ai media reali (se disponibili).
+  // Quando la connessione RTC viene considerata "stabilita", mostriamo l'overlay
+  // e passiamo dai media finti ai media reali (se disponibili).
+  if (!__rtcConnectedHandlerDone) {
+    __rtcConnectedHandlerDone = true;
     onRTCConnected(() => {
       console.log("[Content] onRTCConnected → show overlay + start real video chat");
-      if (__overlayHiddenInitially) {
-        showOverlayIfPresent();
-        __overlayHiddenInitially = false;
-      } else {
-        // in caso fosse già visibile per qualche motivo, assicuriamoci comunque
-        showOverlayIfPresent();
-      }
+      showOverlayIfPresent();
 
       // Avvia la richiesta di webcam/microfono reali + replaceTrack
       startOverlayVideoChat().catch((err) => {
         console.error("[Content] Failed to start overlay video chat:", err);
       });
     });
-
-    console.log("[Content] Setup done");
-  } catch (err) {
-    console.error("[Content] Fatal init error:", err);
   }
-})();
+}
 
 
 

@@ -87,7 +87,7 @@ export const defaultSyncConfig: SyncConfig = {
   forcePlaybackRateOnSync: true,
   forcedPlaybackRate: 1.0,
 
-  debugLogs: true,
+  debugLogs: false,
 };
 
 
