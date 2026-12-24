@@ -1,6 +1,6 @@
 {
   "name": "movie-time",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "[FREE] Watch Netflix, YouTube, Prime Video & others together with real-time sync, video chat and emoji reactions",
   "scripts": {
     "build:popup": "vite build --mode popup",

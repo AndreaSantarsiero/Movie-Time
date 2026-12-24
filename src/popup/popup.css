@@ -103,6 +103,24 @@ button:active {
   transform: none;
 }
 
+/* Badge versione in alto a destra, simmetrico al Back button */
+.mt-version-badge {
+  position: absolute;
+  right: 18px;
+  top: 12px;
+  z-index: 10;
+
+  padding: 3px 6px;
+  background-color: #1f1f1f;
+  color: #999;
+  border: 1px solid #333;
+  border-radius: 4px;
+  font-size: 11px;
+  font-family: monospace;
+  line-height: 1.2;
+  user-select: none;
+}
+
 /* Contenitore per i mini pulsanti sotto i textarea */
 .mt-field-tools {
   margin-top: -2px;   /* avvicina il bottone al textarea */
