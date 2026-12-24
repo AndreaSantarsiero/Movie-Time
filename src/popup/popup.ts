@@ -203,6 +203,7 @@ if (backBtn) {
 
 // ---- NAT test ----
 testBtn.onclick = async () => {
+  testBtn.disabled = true;
   try {
     statusEl.innerText = "🔎 Testing your network…";
     setNatStatusClass("ERROR"); // stato neutro/grigio durante il test
@@ -223,6 +224,8 @@ testBtn.onclick = async () => {
     console.error("[Popup] NAT self-test failed", e);
     statusEl.innerText = `❌ NAT test failed: ${e?.message ?? String(e)}`;
     setNatStatusClass("ERROR");
+  } finally {
+    testBtn.disabled = false;
   }
 };
 
