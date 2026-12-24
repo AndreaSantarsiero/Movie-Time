@@ -132,10 +132,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const err = chrome.runtime.lastError;
           if (err) {
             console.error("[BG] sendMessage error:", err.message);
-            sendResponse({ error: err.message });
+            sendResponse({
+              error: err.message,
+              hint: "Make sure the video page is loaded, then reload it and try again.",
+            });
             return;
           }
-          sendResponse(res ?? { error: "NO_RESPONSE_FROM_CONTENT" });
+          sendResponse(
+            res ?? {
+              error: "NO_RESPONSE_FROM_CONTENT",
+              hint: "Make sure the video page is loaded, then reload it and try again.",
+            }
+          );
         });
       } catch (e: any) {
         console.error("[BG] Handler error:", e);
