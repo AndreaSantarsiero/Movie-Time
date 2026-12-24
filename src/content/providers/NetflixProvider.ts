@@ -116,20 +116,35 @@ export class NetflixProvider extends AbstractVideoProvider {
 
 
     play(): void {
+        if (this.isAdPlaying()) {
+            console.log("[NetflixProvider] Ad playing, ignoring play");
+            return;
+        }
         const player = this.getPlayer();
         if (player) {
-            player.play();
+            try {
+                player.play();
+            } catch (e) {
+                console.warn("[NetflixProvider] player.play() failed", e);
+            }
         } else {
-            // Fallback
             super.play();
         }
     }
 
 
     pause(): void {
+        if (this.isAdPlaying()) {
+            console.log("[NetflixProvider] Ad playing, ignoring pause");
+            return;
+        }
         const player = this.getPlayer();
         if (player) {
-            player.pause();
+            try {
+                player.pause();
+            } catch (e) {
+                console.warn("[NetflixProvider] player.pause() failed", e);
+            }
         } else {
             super.pause();
         }
@@ -137,23 +152,34 @@ export class NetflixProvider extends AbstractVideoProvider {
 
 
     seek(timeSec: number): void {
+        if (this.isAdPlaying()) {
+            console.log("[NetflixProvider] Ad playing, ignoring seek");
+            return;
+        }
         const player = this.getPlayer();
-        if (player) {
-            // Check for ads before seeking
-            if (this.isAdPlaying()) {
-                console.log("[NetflixProvider] Ad playing, ignoring seek");
-                return;
-            }
+        if (!player) {
+            // Avoid mutating video.currentTime directly on Netflix when the API session
+            // is unavailable (e.g. during ad/DRM transitions), as it can trigger player reloads.
+            console.warn("[NetflixProvider] No matching player session, skipping seek");
+            return;
+        }
+        try {
             player.seek(timeSec * 1000);
-        } else {
-            super.seek(timeSec);
+        } catch (e) {
+            console.warn("[NetflixProvider] player.seek() failed", e);
         }
     }
 
 
     setPlaybackRate(rate: number): void {
-        // Netflix API fallback to DOM
-        super.setPlaybackRate(rate);
+        if (this.isAdPlaying()) return;
+        const video = this.getVideoElement();
+        if (!video || video.playbackRate === rate) return;
+        try {
+            video.playbackRate = rate;
+        } catch (e) {
+            console.warn("[NetflixProvider] Failed to set playbackRate", e);
+        }
     }
 
 
@@ -200,10 +226,18 @@ export class NetflixProvider extends AbstractVideoProvider {
      * Ad & Skip Handling
      */
     isAdPlaying(): boolean {
-        // Keep checking for Ad UI elements
-        const adEl = document.querySelector(".ad-interrupting");
-        if (this.isVisible(adEl)) {
-            return true;
+        const adSelectors = [
+            "[data-uia='ads-info']",
+            "[data-uia='player-ad-break-overlay']",
+            ".watch-video--ads-info",
+            ".ad-break-indicator",
+            ".ad-interrupting",
+        ];
+
+        for (const sel of adSelectors) {
+            if (this.isVisible(document.querySelector(sel))) {
+                return true;
+            }
         }
         return false;
     }

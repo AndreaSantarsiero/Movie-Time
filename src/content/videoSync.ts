@@ -245,16 +245,19 @@ function handleLocalTick(timeSeconds: number, paused: boolean, durationSeconds: 
 
   // ---- Ad Handling Logic ----
   if (isAd && !localIsAd) {
-    // Enter Ad -> Pause everyone
-    log("Entered Ad Break -> Sending PAUSE to room");
-    const now = nowMs();
-    const msg: ManualStateMessage = {
-      type: "MANUAL_STATE",
-      time: localPositionSeconds,
-      paused: true,
-      sentAt: now,
-    };
-    sendSync(msg);
+    localIsAd = true;
+    // Enter Ad -> Pause everyone only if sync is active
+    if (syncEnabled && phase === "synced") {
+      log("Entered Ad Break -> Sending PAUSE to room");
+      const msg: ManualStateMessage = {
+        type: "MANUAL_STATE",
+        time: localPositionSeconds,
+        paused: true,
+        sentAt: nowMs(),
+      };
+      sendSync(msg);
+    }
+    return;
   }
 
   if (isAd) {
@@ -264,24 +267,29 @@ function handleLocalTick(timeSeconds: number, paused: boolean, durationSeconds: 
   }
 
   if (!isAd && localIsAd) {
-    // Exit Ad -> Stay Paused
-    log("Exited Ad Break -> STAYING PAUSED");
+    // Exit Ad -> Stay paused and reset tick baselines so no fake seek/play is emitted
     localIsAd = false;
+    suppressLocalDetectionUntil = nowMs() + REMOTE_UPDATE_SUPPRESS_MS;
+    localPositionSeconds = timeSeconds;
+    lastTickPositionSeconds = timeSeconds;
+    lastTickPaused = true;
 
-    // Force local state to match what we want (paused)
-    const now = nowMs();
-    const msg: ManualStateMessage = {
-      type: "MANUAL_STATE",
-      time: timeSeconds,
-      paused: true,
-      sentAt: now,
-    };
-    sendSync(msg);
+    if (syncEnabled && phase === "synced") {
+      log("Exited Ad Break -> STAYING PAUSED");
+      const msg: ManualStateMessage = {
+        type: "MANUAL_STATE",
+        time: timeSeconds,
+        paused: true,
+        sentAt: nowMs(),
+      };
+      sendSync(msg);
 
-    // Ideally we also force local pause if it's playing
-    if (!paused) {
-      postToPage({ type: "PAUSE" });
+      if (!paused) {
+        postToPage({ type: "PAUSE" });
+      }
     }
+    localPaused = true;
+    return;
   }
 
 
@@ -603,6 +611,11 @@ function handleManualStateMessage(msg: ManualStateMessage) {
 
 // ---- Applicazione dei comandi remoti al player ----
 function applyRemoteState(timeSeconds: number, paused: boolean) {
+  if (localIsAd) {
+    log("Ignoring remote state while local ad is playing");
+    return;
+  }
+
   const now = nowMs();
   suppressLocalDetectionUntil = now + REMOTE_UPDATE_SUPPRESS_MS;
 
@@ -625,6 +638,7 @@ function applyRemoteState(timeSeconds: number, paused: boolean) {
 
 
 function enforcePlaybackRate() {
+  if (localIsAd) return;
   postToPage({
     type: "SET_RATE",
     rate: syncConfig.forcedPlaybackRate,

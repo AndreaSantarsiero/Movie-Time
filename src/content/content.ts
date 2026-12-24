@@ -260,39 +260,30 @@ function setupOverlayRelocation() {
   __relocationSetupDone = true;
 
   function getDefaultOverlayParent(): HTMLElement {
-    const candidates = [
-      ".watch-video",
-      '[data-uia="player"]',
-      "#appMountPoint",
-      "body",
-    ];
-    for (const sel of candidates) {
-      const el = document.querySelector(sel);
-      if (el instanceof HTMLElement) return el;
-    }
-    return document.body;
+    // Non usiamo #appMountPoint (root React di Netflix): nella navigazione home <-> watch
+    // Netflix può rimuovere i nodi figli iniettati dentro al proprio container.
+    // `document.body` è sicuro ovunque; in fullscreen spostiamo dentro `document.fullscreenElement`.
+    return document.body || document.documentElement;
   }
 
-  function getOverlayEl(): HTMLElement {
-    const el = document.getElementById("movie-time-overlay");
-    if (!el) {
-      throw new Error(
-        "[MovieTime] overlay non trovato: assicurati che createOverlay() sia stato già chiamato"
-      );
-    }
-    return el as HTMLElement;
+  function getOverlayEl(): HTMLElement | null {
+    return document.getElementById("movie-time-overlay") as HTMLElement | null;
   }
 
   const defaultParent = getDefaultOverlayParent();
   const overlayEl = getOverlayEl();
+  if (!overlayEl) {
+    __relocationSetupDone = false;
+    return;
+  }
 
   if (!overlayEl.isConnected) {
     defaultParent.appendChild(overlayEl);
   }
 
   function relocateOverlayForFullscreen() {
-    // Se l'overlay è stato rimosso, NON lo resuscitiamo
-    if (!overlayEl.isConnected) {
+    // Se l'overlay è stato rimosso (es. tasto ❌), NON lo resuscitiamo
+    if (!overlayEl || !overlayEl.isConnected) {
       return;
     }
 
@@ -310,8 +301,9 @@ function setupOverlayRelocation() {
   const overlayObserver = new MutationObserver(() => {
     // Se l'overlay non è più connesso al DOM, assumiamo che sia stato chiuso
     // intenzionalmente: smettiamo di osservare e NON lo ricreiamo.
-    if (!overlayEl.isConnected) {
+    if (!overlayEl || !overlayEl.isConnected) {
       overlayObserver.disconnect();
+      document.removeEventListener("fullscreenchange", relocateOverlayForFullscreen);
       return;
     }
 

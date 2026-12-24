@@ -358,12 +358,19 @@ export async function disableCamera(localVideoEl: HTMLVideoElement): Promise<voi
  * - Se c'è, abilita tutte le tracce audio nel preview e ritorna true.
  */
 export function enableAudio(_localVideoEl: HTMLVideoElement): boolean {
-  if (!__realAudioTrack) {
+  const { audio } = ensureSenders();
+  const senderTrack = audio?.track && audio.track.kind === "audio" && audio.track !== __fakeAudioTrack
+    ? audio.track
+    : null;
+
+  const targetTrack = __realAudioTrack || senderTrack;
+  if (!targetTrack) {
     console.warn("[UserMedia] enableAudio: no real audio track available");
     return false;
   }
 
-  __realAudioTrack.enabled = true;
+  if (__realAudioTrack) __realAudioTrack.enabled = true;
+  if (senderTrack && senderTrack !== __realAudioTrack) senderTrack.enabled = true;
   console.log("[UserMedia] Audio enabled");
   return true;
 }
@@ -371,12 +378,22 @@ export function enableAudio(_localVideoEl: HTMLVideoElement): boolean {
 
 
 /**
- * Disattiva l'audio locale agendo direttamente sulla traccia audio reale.
+ * Disattiva l'audio locale agendo direttamente sulla traccia audio reale
+ * e sul sender WebRTC (se presente e diverso).
  */
 export function disableAudio(_localVideoEl: HTMLVideoElement): void {
-  if (!__realAudioTrack) return;
+  const { audio } = ensureSenders();
+  const senderTrack = audio?.track && audio.track.kind === "audio" && audio.track !== __fakeAudioTrack
+    ? audio.track
+    : null;
 
-  __realAudioTrack.enabled = false;
+  if (!__realAudioTrack && !senderTrack) {
+    console.warn("[UserMedia] disableAudio: no real audio track available");
+    return;
+  }
+
+  if (__realAudioTrack) __realAudioTrack.enabled = false;
+  if (senderTrack && senderTrack !== __realAudioTrack) senderTrack.enabled = false;
   console.log("[UserMedia] Audio disabled");
 }
 

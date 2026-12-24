@@ -22,6 +22,72 @@ const __callClosedHandlers: CallClosedHandler[] = [];
 const __rtcConnectedHandlers: RTCConnectedHandler[] = [];
 let __rtcHasConnected = false;
 
+// Keepalive & disconnect detection
+const KEEPALIVE_INTERVAL_MS = 1500;
+const DISCONNECT_TIMEOUT_MS = 5000;
+
+let __keepaliveTimer: number | null = null;
+let __disconnectGraceTimer: number | null = null;
+let __lastInboundAt = 0;
+
+
+function stopKeepalive() {
+  if (__keepaliveTimer !== null) {
+    clearInterval(__keepaliveTimer);
+    __keepaliveTimer = null;
+  }
+  if (__disconnectGraceTimer !== null) {
+    clearTimeout(__disconnectGraceTimer);
+    __disconnectGraceTimer = null;
+  }
+  __lastInboundAt = 0;
+}
+
+
+function notifyCallClosedOnce(reason: string) {
+  if (!__rtcHasConnected && !__rtcSingleton) return;
+  console.log("[RTC] Peer disconnected / call closed:", reason);
+  stopKeepalive();
+
+  const handlers = __callClosedHandlers.slice();
+  handlers.forEach((fn) => {
+    try {
+      fn();
+    } catch (err) {
+      console.error("[RTC] callClosed handler error", err);
+    }
+  });
+}
+
+
+function startKeepalive() {
+  if (__keepaliveTimer !== null) return;
+  __lastInboundAt = Date.now();
+
+  __keepaliveTimer = window.setInterval(() => {
+    const rtc = __rtcSingleton;
+    if (!rtc || !__rtcHasConnected) {
+      stopKeepalive();
+      return;
+    }
+
+    if (!rtc.dc || rtc.dc.readyState !== "open") {
+      // Non facciamo scattare il timeout keepalive prima che il DataChannel sia effettivamente aperto
+      return;
+    }
+
+    try {
+      rtc.dc.send(JSON.stringify({ __ch: "sync", type: "KEEPALIVE_PING" }));
+    } catch {
+      // ignore send error; timeout check below will handle disconnect
+    }
+
+    if (__lastInboundAt > 0 && Date.now() - __lastInboundAt >= DISCONNECT_TIMEOUT_MS) {
+      notifyCallClosedOnce("keepalive-timeout");
+    }
+  }, KEEPALIVE_INTERVAL_MS) as unknown as number;
+}
+
 
 // --- API per il canale di sync ---
 export function onSyncMessage(fn: SyncHandler): () => void {
@@ -142,6 +208,8 @@ export function getSingletonRTC() {
  * permettendo di avviare una nuova chiamata nello stesso tab senza reload.
  */
 export function resetRTC() {
+  stopKeepalive();
+
   const rtc = __rtcSingleton;
   if (rtc) {
     try {
@@ -254,14 +322,30 @@ export class RTCLink {
         .forEach((t) => this.pc.addTrack(t, _localStream as MediaStream));
     }
 
-    // ICE logging + notifica connessione
+    // ICE logging + notifica connessione / disconnessione
     this.pc.oniceconnectionstatechange = () => {
-      console.log("[RTC] ICE state:", this.pc.iceConnectionState);
-      if (
-        this.pc.iceConnectionState === "connected" ||
-        this.pc.iceConnectionState === "completed"
-      ) {
+      const state = this.pc.iceConnectionState;
+      console.log("[RTC] ICE state:", state);
+
+      if (state === "connected" || state === "completed") {
+        if (__disconnectGraceTimer !== null) {
+          clearTimeout(__disconnectGraceTimer);
+          __disconnectGraceTimer = null;
+        }
+        __lastInboundAt = Date.now();
         notifyRTCConnectedOnce("ice-connection-state");
+      } else if (state === "disconnected" && __rtcHasConnected) {
+        if (__disconnectGraceTimer === null) {
+          __disconnectGraceTimer = window.setTimeout(() => {
+            __disconnectGraceTimer = null;
+            const current = this.pc.iceConnectionState;
+            if (current === "disconnected" || current === "failed" || current === "closed") {
+              notifyCallClosedOnce(`ice-${current}-timeout`);
+            }
+          }, DISCONNECT_TIMEOUT_MS) as unknown as number;
+        }
+      } else if (state === "failed" && __rtcHasConnected) {
+        notifyCallClosedOnce("ice-failed");
       }
     };
 
@@ -280,12 +364,20 @@ export class RTCLink {
     this.dc = dc;
     this.dc.onopen = () => {
       console.log("[RTC] DataChannel 'sync' open");
+      __lastInboundAt = Date.now();
+      startKeepalive();
       // Quando il DC è open, la connessione è operativa: notifichiamo eventuali listener
       notifyRTCConnectedOnce("datachannel-open");
     };
-    this.dc.onclose = () => console.log("[RTC] DataChannel 'sync' close");
+    this.dc.onclose = () => {
+      console.log("[RTC] DataChannel 'sync' close");
+      if (__rtcHasConnected) {
+        notifyCallClosedOnce("datachannel-close");
+      }
+    };
     this.dc.onerror = (e) => console.error("[RTC] DataChannel error", e);
     this.dc.onmessage = (e) => {
+      __lastInboundAt = Date.now();
       try {
         const obj = JSON.parse(e.data);
         if (!obj || obj.__ch !== "sync") {
@@ -293,12 +385,21 @@ export class RTCLink {
           return;
         }
 
+        if (obj.type === "KEEPALIVE_PING") {
+          if (this.dc && this.dc.readyState === "open") {
+            try {
+              this.dc.send(JSON.stringify({ __ch: "sync", type: "KEEPALIVE_PONG" }));
+            } catch { }
+          }
+          return;
+        }
+
+        if (obj.type === "KEEPALIVE_PONG") {
+          return;
+        }
+
         if (obj.type === "CLOSE_CALL") {
-          __callClosedHandlers.forEach((fn) => {
-            try { fn(); } catch (err) {
-              console.error("[RTC] callClosed handler error", err);
-            }
-          });
+          notifyCallClosedOnce("remote-close-call");
           return;
         }
 
