@@ -89,9 +89,11 @@ interface ActivationInfo {
 // ---- Costanti interne (non di config) ----
 const LOCAL_SEEK_DETECT_THRESHOLD_SECONDS = 1.6;
 const REMOTE_UPDATE_SUPPRESS_MS = 550;
+const SOFT_RATE_DELTA = 0.03; // ±3%
 
 
 // ---- Stato interno ----
+let currentSoftRate = 1.0;
 let syncEnabled = false;
 let phase: SyncPhase = "disabled";
 let role: SyncRole = "none";
@@ -487,6 +489,14 @@ function enterSyncedState(newRole: SyncRole) {
 }
 
 
+function setPlaybackRateIfChanged(rate: number) {
+  if (localIsAd) return;
+  if (currentSoftRate === rate) return;
+  currentSoftRate = rate;
+  postToPage({ type: "SET_RATE", rate });
+}
+
+
 function resetSyncState() {
   phase = "disabled";
   role = "none";
@@ -495,6 +505,10 @@ function resetSyncState() {
   remoteActivation = null;
   remotePeerId = null;
   stopHeartbeat();
+  if (currentSoftRate !== 1.0) {
+    currentSoftRate = 1.0;
+    postToPage({ type: "SET_RATE", rate: syncConfig.forcedPlaybackRate });
+  }
 }
 
 
@@ -565,13 +579,34 @@ function handleAutoStateMessage(msg: AutoStateMessage) {
   }
 
   const leaderTime = msg.time + (syncConfig.approximateNetworkDelaySeconds || 0);
-  const drift = Math.abs(localPositionSeconds - leaderTime);
+  const signedDrift = leaderTime - localPositionSeconds;
+  const drift = Math.abs(signedDrift);
 
   emitUi({ lastDriftSeconds: drift });
 
+  if (localIsAd || msg.paused || localPaused) {
+    if (currentSoftRate !== syncConfig.forcedPlaybackRate) {
+      setPlaybackRateIfChanged(syncConfig.forcedPlaybackRate);
+    }
+    if (drift >= syncConfig.hardDesyncThresholdSeconds || msg.paused !== localPaused) {
+      log("Applying AUTO_STATE", { drift, leaderTime, paused: msg.paused });
+      applyRemoteState(leaderTime, msg.paused);
+    }
+    return;
+  }
+
   if (drift >= syncConfig.hardDesyncThresholdSeconds) {
-    log("Applying AUTO_STATE", { drift, leaderTime, paused: msg.paused });
+    setPlaybackRateIfChanged(syncConfig.forcedPlaybackRate);
+    log("Applying AUTO_STATE (hard seek)", { drift, leaderTime, paused: msg.paused });
     applyRemoteState(leaderTime, msg.paused);
+  } else if (drift >= syncConfig.softDesyncThresholdSeconds) {
+    // Soft adjustment impercettibile: +3% se indietro, -3% se avanti
+    const baseRate = syncConfig.forcedPlaybackRate;
+    const adjustedRate = signedDrift > 0 ? baseRate + SOFT_RATE_DELTA : baseRate - SOFT_RATE_DELTA;
+    log("Applying soft playbackRate adjustment", { signedDrift, adjustedRate });
+    setPlaybackRateIfChanged(adjustedRate);
+  } else {
+    setPlaybackRateIfChanged(syncConfig.forcedPlaybackRate);
   }
 }
 

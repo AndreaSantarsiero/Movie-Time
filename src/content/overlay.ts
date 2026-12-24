@@ -354,10 +354,6 @@ export function createOverlay() {
     if (state.compatible === "yes") parts.push("match");
     if (state.compatible === "no") parts.push("mismatch");
 
-    if (typeof state.lastDriftSeconds === "number") {
-      parts.push(`Δ ${state.lastDriftSeconds.toFixed(1)}s`);
-    }
-
     txtStatus.textContent = parts.join(" · ");
   });
 
